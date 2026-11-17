@@ -8,11 +8,14 @@ import org.springframework.web.bind.annotation.*;
 import sumdu.edu.ua.core.domain.Comment;
 import sumdu.edu.ua.core.domain.Page;
 import sumdu.edu.ua.core.domain.PageRequest;
+import sumdu.edu.ua.core.exception.InvalidCommentDeleteException;
 import sumdu.edu.ua.core.service.BookService;
 import sumdu.edu.ua.core.service.CommentService;
 import sumdu.edu.ua.persistence.entity.BookEntity;
 import sumdu.edu.ua.web.dto.CreateCommentRequest;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 
 /**
@@ -95,6 +98,37 @@ public class CommentController {
 
         Page<Comment> comments = commentService.listComments(bookId, author, null, new PageRequest(page, size));
         return ResponseEntity.ok(comments);
+    }
+
+    /**
+     * Видалення коментаря через POST /comments/delete.
+     */
+    @PostMapping("/comments/delete")
+    public ResponseEntity<?> deleteCommentPost(
+            @RequestParam(name = "bookId", required = false) Long bookId,
+            @RequestParam(name = "commentId", required = false) Long commentId,
+            @RequestParam(name = "createdAt", required = false) String createdAt) {
+
+        long bId = (bookId != null) ? bookId : 0L;
+        long cId = (commentId != null) ? commentId : 0L;
+
+        Instant parsedCreatedAt = null;
+        if (createdAt != null && !createdAt.isBlank()) {
+            try {
+                parsedCreatedAt = Instant.parse(createdAt.trim());
+            } catch (DateTimeParseException e) {
+                throw new InvalidCommentDeleteException("Некоректний формат дати createdAt: " + createdAt);
+            }
+        }
+
+        commentService.delete(bId, cId, parsedCreatedAt);
+
+        return ResponseEntity.ok(Map.of(
+                "status", HttpStatus.OK.value(),
+                "message", "Comment deleted successfully",
+                "bookId", bId,
+                "commentId", cId
+        ));
     }
 
     /**

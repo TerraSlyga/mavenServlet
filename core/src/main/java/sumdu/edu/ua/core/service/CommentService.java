@@ -1,13 +1,16 @@
 package sumdu.edu.ua.core.service;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import sumdu.edu.ua.core.domain.Comment;
 import sumdu.edu.ua.core.domain.Page;
+import sumdu.edu.ua.core.domain.PageRequest;
+import sumdu.edu.ua.core.exception.CommentTooOldException;
+import sumdu.edu.ua.core.exception.InvalidCommentDeleteException;
+import sumdu.edu.ua.core.exception.InvalidCommentTextException;
+import sumdu.edu.ua.core.port.CommentRepositoryPort;
 import sumdu.edu.ua.persistence.entity.BookEntity;
 import sumdu.edu.ua.persistence.entity.CommentEntity;
 import sumdu.edu.ua.persistence.entity.UserEntity;
@@ -19,18 +22,60 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
-@Service
 @Transactional(readOnly = true)
 public class CommentService {
 
-    private final CommentRepository commentRepository;
-    private final BookRepository bookRepository;
-    private final UserRepository userRepository;
+    private final CommentRepositoryPort repo;
+    private CommentRepository commentRepository;
+    private BookRepository bookRepository;
+    private UserRepository userRepository;
 
-    @Autowired
+    public CommentService(CommentRepositoryPort repo) {
+        this.repo = repo;
+    }
+
+    public CommentService(CommentRepositoryPort repo,
+                          CommentRepository commentRepository,
+                          BookRepository bookRepository,
+                          UserRepository userRepository) {
+        this.repo = repo;
+        this.commentRepository = commentRepository;
+        this.bookRepository = bookRepository;
+        this.userRepository = userRepository;
+    }
+
     public CommentService(CommentRepository commentRepository,
                           BookRepository bookRepository,
                           UserRepository userRepository) {
+        this.repo = new CommentRepositoryPort() {
+            @Override
+            public void add(long bookId, String author, String text) {
+            }
+
+            @Override
+            public Page<Comment> list(long bookId, String author, Instant since, PageRequest request) {
+                return new Page<>(List.of(), request, 0);
+            }
+
+            @Override
+            public void delete(long bookId, long commentId) {
+                if (commentRepository != null) {
+                    CommentEntity comment = commentRepository.findById(commentId).orElse(null);
+                    if (comment != null && comment.getBook() != null && comment.getBook().getId().equals(bookId)) {
+                        commentRepository.delete(comment);
+                    }
+                }
+            }
+        };
+        this.commentRepository = commentRepository;
+        this.bookRepository = bookRepository;
+        this.userRepository = userRepository;
+    }
+
+    @Autowired(required = false)
+    public void setRepositories(CommentRepository commentRepository,
+                                BookRepository bookRepository,
+                                UserRepository userRepository) {
         this.commentRepository = commentRepository;
         this.bookRepository = bookRepository;
         this.userRepository = userRepository;
@@ -40,12 +85,18 @@ public class CommentService {
         if (userId == null || userId <= 0) {
             throw new IllegalArgumentException("User ID must be greater than 0: " + userId);
         }
+        if (commentRepository == null) {
+            return List.of();
+        }
         return commentRepository.findByUserId(userId);
     }
 
     public List<CommentEntity> findByBookId(Long bookId) {
         if (bookId == null || bookId <= 0) {
             throw new IllegalArgumentException("Book ID must be greater than 0: " + bookId);
+        }
+        if (commentRepository == null) {
+            return List.of();
         }
         return commentRepository.findByBookId(bookId);
     }
@@ -54,10 +105,16 @@ public class CommentService {
         if (id == null || id <= 0) {
             throw new IllegalArgumentException("Comment ID must be greater than 0: " + id);
         }
+        if (commentRepository == null) {
+            return null;
+        }
         return commentRepository.findById(id).orElse(null);
     }
 
     public List<CommentEntity> findAll() {
+        if (commentRepository == null) {
+            return List.of();
+        }
         return commentRepository.findAll();
     }
 
@@ -67,6 +124,9 @@ public class CommentService {
         if (comment == null) {
             throw new IllegalArgumentException("Comment cannot be null");
         }
+        if (commentRepository == null) {
+            return comment;
+        }
         return commentRepository.save(comment);
     }
 
@@ -75,11 +135,18 @@ public class CommentService {
     public CommentEntity addComment(long bookId, String author, String text) {
         validateComment(bookId, author, text);
 
+        if (bookRepository == null || commentRepository == null) {
+            if (repo != null) {
+                repo.add(bookId, author.trim(), text.trim());
+            }
+            return null;
+        }
+
         BookEntity book = bookRepository.findById(bookId)
                 .orElseThrow(() -> new IllegalArgumentException("Book with id " + bookId + " does not exist"));
 
         UserEntity user = null;
-        if (author != null && !author.isBlank()) {
+        if (author != null && !author.isBlank() && userRepository != null) {
             user = userRepository.findByUsername(author.trim()).orElse(null);
         }
 
@@ -93,15 +160,17 @@ public class CommentService {
         if (bookId == null || bookId <= 0) {
             throw new IllegalArgumentException("Book ID must be greater than 0: " + bookId);
         }
-        if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException("Field 'text' is required and cannot be blank");
+        validateCommentText(text);
+
+        if (bookRepository == null || commentRepository == null) {
+            return null;
         }
 
         BookEntity book = bookRepository.findById(bookId)
                 .orElseThrow(() -> new IllegalArgumentException("Book with id " + bookId + " does not exist"));
 
         UserEntity user = null;
-        if (userId != null && userId > 0) {
+        if (userId != null && userId > 0 && userRepository != null) {
             user = userRepository.findById(userId).orElse(null);
         }
 
@@ -110,7 +179,7 @@ public class CommentService {
         return commentRepository.save(comment);
     }
 
-    public Page<Comment> listComments(long bookId, String author, Instant since, sumdu.edu.ua.core.domain.PageRequest request) {
+    public Page<Comment> listComments(long bookId, String author, Instant since, PageRequest request) {
         if (bookId <= 0) {
             throw new IllegalArgumentException("Book ID must be greater than 0: " + bookId);
         }
@@ -124,36 +193,48 @@ public class CommentService {
             throw new IllegalArgumentException("Parameter 'size' must be greater than 0");
         }
 
-        var springPageable = PageRequest.of(request.getPage(), request.getSize(), Sort.by("id").descending());
-        var entityPage = commentRepository.findByBookId(bookId, springPageable);
+        if (commentRepository != null) {
+            var springPageable = org.springframework.data.domain.PageRequest.of(request.getPage(), request.getSize(), Sort.by("id").descending());
+            var entityPage = commentRepository.findByBookId(bookId, springPageable);
 
-        var domainComments = entityPage.getContent().stream()
-                .filter(c -> author == null || author.isBlank() || (c.getAuthor() != null && c.getAuthor().equalsIgnoreCase(author.trim())))
-                .filter(c -> since == null || (c.getCreatedAtInstant() != null && c.getCreatedAtInstant().isAfter(since)))
-                .map(c -> new Comment(
-                        c.getId(),
-                        c.getBook().getId(),
-                        c.getAuthor(),
-                        c.getText(),
-                        c.getCreatedAtInstant()
-                ))
-                .toList();
+            var domainComments = entityPage.getContent().stream()
+                    .filter(c -> author == null || author.isBlank() || (c.getAuthor() != null && c.getAuthor().equalsIgnoreCase(author.trim())))
+                    .filter(c -> since == null || (c.getCreatedAtInstant() != null && c.getCreatedAtInstant().isAfter(since)))
+                    .map(c -> new Comment(
+                            c.getId(),
+                            c.getBook() != null ? c.getBook().getId() : null,
+                            c.getAuthor(),
+                            c.getText(),
+                            c.getCreatedAtInstant()
+                    ))
+                    .toList();
 
-        return new Page<>(domainComments, request, entityPage.getTotalElements());
+            return new Page<>(domainComments, request, entityPage.getTotalElements());
+        }
+
+        if (repo != null) {
+            return repo.list(bookId, author, since, request);
+        }
+
+        return new Page<>(List.of(), request, 0);
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public void delete(long bookId, long commentId) {
         if (bookId <= 0) {
-            throw new IllegalArgumentException("Book ID must be greater than 0: " + bookId);
+            throw new InvalidCommentDeleteException("Book ID must be greater than 0: " + bookId);
         }
         if (commentId <= 0) {
-            throw new IllegalArgumentException("Comment ID must be greater than 0: " + commentId);
+            throw new InvalidCommentDeleteException("Comment ID must be greater than 0: " + commentId);
         }
-        CommentEntity comment = commentRepository.findById(commentId).orElse(null);
-        if (comment != null && comment.getBook() != null && comment.getBook().getId().equals(bookId)) {
-            commentRepository.delete(comment);
+        if (repo != null) {
+            repo.delete(bookId, commentId);
+        } else if (commentRepository != null) {
+            CommentEntity comment = commentRepository.findById(commentId).orElse(null);
+            if (comment != null && comment.getBook() != null && comment.getBook().getId().equals(bookId)) {
+                commentRepository.delete(comment);
+            }
         }
     }
 
@@ -161,17 +242,44 @@ public class CommentService {
     @Transactional
     public void delete(Long id) {
         if (id == null || id <= 0) {
-            throw new IllegalArgumentException("Comment ID must be greater than 0: " + id);
+            throw new InvalidCommentDeleteException("Comment ID must be greater than 0: " + id);
         }
-        commentRepository.deleteById(id);
+        if (commentRepository != null) {
+            commentRepository.deleteById(id);
+        }
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public void delete(long bookId, long commentId, Instant createdAt) {
-        delete(bookId, commentId);
-        if (createdAt != null && Duration.between(createdAt, Instant.now()).toHours() > 24) {
-            throw new IllegalStateException("Comment too old to delete");
+        if (bookId <= 0) {
+            throw new InvalidCommentDeleteException("Book ID must be greater than 0: " + bookId);
+        }
+        if (commentId <= 0) {
+            throw new InvalidCommentDeleteException("Comment ID must be greater than 0: " + commentId);
+        }
+        if (createdAt == null) {
+            throw new InvalidCommentDeleteException("CreatedAt is required");
+        }
+        if (Duration.between(createdAt, Instant.now()).toHours() >= 24 || createdAt.isBefore(Instant.now().minus(Duration.ofHours(24)))) {
+            throw new CommentTooOldException("Коментар створено більше ніж 24 години тому і не може бути видалений");
+        }
+        if (repo != null) {
+            repo.delete(bookId, commentId);
+        } else if (commentRepository != null) {
+            delete(bookId, commentId);
+        }
+    }
+
+    public void validateCommentText(String text) {
+        if (text == null || text.isBlank()) {
+            throw new InvalidCommentTextException("Field 'text' is required and cannot be blank");
+        }
+        if (text.length() > 500) {
+            throw new InvalidCommentTextException("Текст коментаря перевищує ліміт у 500 символів (довжина: " + text.length() + ")");
+        }
+        if (text.toLowerCase().contains("spam") || text.toLowerCase().contains("buy now")) {
+            throw new InvalidCommentTextException("Коментар містить заборонені спам-фрази");
         }
     }
 
@@ -182,8 +290,6 @@ public class CommentService {
         if (author == null || author.isBlank()) {
             throw new IllegalArgumentException("Field 'author' is required and cannot be blank");
         }
-        if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException("Field 'text' is required and cannot be blank");
-        }
+        validateCommentText(text);
     }
 }
