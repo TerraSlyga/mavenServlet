@@ -1,0 +1,9 @@
+.git
+.idea
+.mvn
+data
+web/data
+**/target
+!web/target/web-*.jar
+*.md
+rendered_email_preview.html
