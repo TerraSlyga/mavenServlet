@@ -60,12 +60,13 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/favicon.ico").permitAll()
                 .requestMatchers("/login", "/register", "/confirm", "/403", "/404").permitAll()
+                .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                 .requestMatchers("/h2-console/**").permitAll()
                 .requestMatchers("/").permitAll()
                 .requestMatchers("/comments/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/books/**").hasAnyRole("USER", "ADMIN")
                 .requestMatchers(HttpMethod.GET, "/users/**").hasAnyRole("USER", "ADMIN")
-                .requestMatchers("/books/**", "/api/**").hasRole("ADMIN")
+                .requestMatchers("/books/**", "/api/**", "/actuator/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
             .formLogin(form -> form

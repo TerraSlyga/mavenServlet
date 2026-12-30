@@ -85,9 +85,16 @@ class SecurityIntegrationTests {
     // 2. Публічні маршрути доступні всім
     @Test
     @WithAnonymousUser
-    @DisplayName("Публічні маршрути: /, /login, /register, /403, /404 доступні без авторизації")
+    @DisplayName("Публічні маршрути: /, /login, /register, /403, /404 та /actuator/health доступні без авторизації")
     void publicEndpointsAccessibleToGuest() throws Exception {
         mockMvc.perform(get("/"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+
+        mockMvc.perform(get("/actuator/info"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/login"))

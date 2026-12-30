@@ -3,6 +3,8 @@ package sumdu.edu.ua.service;
 import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -22,11 +24,26 @@ public class MailService {
 
     private final JavaMailSender mailSender;
     private final EmailTemplateProcessor templateProcessor;
+    private final String baseUrl;
+    private final String fromAddress;
+    private final String adminRecipient;
 
     public MailService(JavaMailSender mailSender,
                        EmailTemplateProcessor templateProcessor) {
+        this(mailSender, templateProcessor, "http://localhost:8080", "bookapp@erlkonig.sumdu.edu.ua", "ВАША_ПОШТА@gmail.com");
+    }
+
+    @Autowired
+    public MailService(JavaMailSender mailSender,
+                       EmailTemplateProcessor templateProcessor,
+                       @Value("${app.base-url:http://localhost:8080}") String baseUrl,
+                       @Value("${app.mail.from:bookapp@erlkonig.sumdu.edu.ua}") String fromAddress,
+                       @Value("${app.mail.admin-recipient:ВАША_ПОШТА@gmail.com}") String adminRecipient) {
         this.mailSender = mailSender;
         this.templateProcessor = templateProcessor;
+        this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        this.fromAddress = fromAddress;
+        this.adminRecipient = adminRecipient;
     }
 
     public void sendNewBookEmail(BookEntity book) {
@@ -56,11 +73,11 @@ public class MailService {
             MimeMessageHelper helper =
                     new MimeMessageHelper(message, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED);
 
-            String recipient = "ВАША_ПОШТА@gmail.com";
+            String recipient = adminRecipient;
             helper.setTo(recipient);
             helper.setSubject("Нова книга в каталозі");
             helper.setText(html, true);
-            helper.setFrom("bookapp@erlkonig.sumdu.edu.ua");
+            helper.setFrom(fromAddress);
 
             log.info("Відправлення HTML-листа через SMTP на адресу: {}", recipient);
             mailSender.send(message);
@@ -74,7 +91,7 @@ public class MailService {
 
     public void sendConfirmationEmail(String toEmail, String username, String confirmationCode) {
         log.info("Підготовка e-mail підтвердження реєстрації для '{}', код: {}", username, confirmationCode);
-        String confirmationUrl = "http://localhost:8080/confirm?code=" + confirmationCode;
+        String confirmationUrl = baseUrl + "/confirm?code=" + confirmationCode;
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, false, "UTF-8");
@@ -84,7 +101,7 @@ public class MailService {
             helper.setSubject("Підтвердження реєстрації акаунту");
             helper.setText("Привіт, " + username + "!\n\nДля завершення реєстрації перейдіть за посиланням:\n"
                     + confirmationUrl + "\n\nЯкщо ви не реєструвалися, проігноруйте цей лист.", false);
-            helper.setFrom("bookapp@erlkonig.sumdu.edu.ua");
+            helper.setFrom(fromAddress);
 
             mailSender.send(message);
             log.info("E-mail підтвердження надіслано на адресу: {}", recipient);

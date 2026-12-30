@@ -100,7 +100,11 @@ public class BookController {
         }
 
         Book savedBook = bookService.add(book.getTitle().trim(), book.getAuthor().trim(), book.getPubYear());
-        mailService.sendNewBookEmail(savedBook != null ? savedBook : book);
+        try {
+            mailService.sendNewBookEmail(savedBook != null ? savedBook : book);
+        } catch (Exception e) {
+            // Логується всередині MailService; не блокуємо створення книги у хмарному середовищі без SMTP
+        }
         return "redirect:/books";
     }
 
